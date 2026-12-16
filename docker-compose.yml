@@ -1,14 +1,48 @@
 services:
   db:
     image: postgres:16
-    env_file:
-      - .env
     container_name: teamfinder_db
+    env_file: .env
     ports:
-      - "5432:5432"
+      - "5436:5432"
     volumes:
       - postgres_data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U $${POSTGRES_USER} -d $${POSTGRES_DB}"]
+      interval: 3s
+      timeout: 3s
+      retries: 10
+    restart: always
+
+  backend:
+    build: .
+    container_name: teamfinder_backend
+    env_file: .env
+    environment:
+      POSTGRES_HOST: db
+      POSTGRES_PORT: 5432
+    volumes:
+      - static:/app/collected_static
+      - media:/app/media
+    depends_on:
+      db:
+        condition: service_healthy
+    restart: always
+
+  gateway:
+    image: nginx:1.27-alpine
+    container_name: teamfinder_gateway
+    ports:
+      - "8000:80"
+    volumes:
+      - ./nginx/nginx.conf:/etc/nginx/conf.d/default.conf:ro
+      - static:/static
+      - media:/media
+    depends_on:
+      - backend
     restart: always
 
 volumes:
   postgres_data:
+  static:
+  media:
