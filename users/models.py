@@ -1,8 +1,4 @@
-from django.contrib.auth.models import (
-    AbstractBaseUser,
-    BaseUserManager,
-    PermissionsMixin,
-)
+from django.contrib.auth.models import AbstractBaseUser, PermissionsMixin
 from django.db import models
 
 from core.validators import validate_github_url
@@ -12,28 +8,7 @@ from users.constants import (
     NAME_MAX_LENGTH,
     PHONE_MAX_LENGTH,
 )
-
-
-class UserManager(BaseUserManager):
-    use_in_migrations = True
-
-    def create_user(self, email, password=None, **extra_fields):
-        if not email:
-            raise ValueError('Укажите email')
-        email = self.normalize_email(email)
-        user = self.model(email=email, **extra_fields)
-        user.set_password(password)
-        user.save(using=self._db)
-        return user
-
-    def create_superuser(self, email, password=None, **extra_fields):
-        extra_fields.setdefault('is_staff', True)
-        extra_fields.setdefault('is_superuser', True)
-        if not extra_fields['is_staff'] or not extra_fields['is_superuser']:
-            raise ValueError(
-                'У суперпользователя должны быть is_staff и is_superuser'
-            )
-        return self.create_user(email, password, **extra_fields)
+from users.managers import UserManager
 
 
 class User(AbstractBaseUser, PermissionsMixin):

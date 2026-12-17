@@ -110,3 +110,14 @@ def test_create_button_hidden_for_anonymous(client, project):
 def test_create_button_visible_for_user(owner_client, project):
     html = owner_client.get(reverse('projects:list')).content.decode()
     assert 'class="black-button">+ Создать проект' in html
+
+
+@pytest.mark.parametrize('name', [
+    'projects:toggle_favorite', 'projects:toggle_participate',
+    'projects:complete',
+])
+def test_json_endpoints_not_found_is_json(owner_client, name):
+    response = owner_client.post(reverse(name, args=(999,)))
+    assert response.status_code == HTTPStatus.NOT_FOUND
+    assert response['Content-Type'] == 'application/json'
+    assert response.json()['status'] == 'error'

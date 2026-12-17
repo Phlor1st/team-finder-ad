@@ -1,36 +1,25 @@
 from http import HTTPStatus
 
 from django.contrib.auth.mixins import LoginRequiredMixin
-from django.db.models import prefetch_related_objects
 from django.http import JsonResponse
-from django.shortcuts import get_object_or_404
-from django.urls import reverse
 from django.views.decorators.http import require_POST
 from django.views.generic import CreateView, DetailView, ListView, UpdateView
 
 from core.decorators import json_login_required
 from core.mixins import QueryPrefixMixin
 from projects.constants import PROJECTS_PER_PAGE
-from projects.forms import ProjectForm
+from projects.mixins import FavoritesPrefetchMixin, ProjectFormMixin
 from projects.models import Project
 
 
-class FavoritesPrefetchMixin:
-    """Шаблоны проверяют `project in user.favorites.all` для каждой карточки.
-
-    Кэшируем избранное текущего пользователя один раз, иначе это
-    дополнительный SQL-запрос на каждую карточку.
-    """
-
-    def get_context_data(self, **kwargs):
-        if self.request.user.is_authenticated:
-            prefetch_related_objects([self.request.user], 'favorites')
-        return super().get_context_data(**kwargs)
+def with_relations(queryset):
+    return queryset.select_related('owner').prefetch_related('participants')
 
 
-def projects_with_relations():
-    return Project.objects.select_related('owner').prefetch_related(
-        'participants'
+def project_not_found():
+    return JsonResponse(
+        {'status': 'error', 'detail': 'Проект не найден'},
+        status=HTTPStatus.NOT_FOUND,
     )
 
 
@@ -40,7 +29,7 @@ class ProjectListView(FavoritesPrefetchMixin, QueryPrefixMixin, ListView):
     paginate_by = PROJECTS_PER_PAGE
 
     def get_queryset(self):
-        return projects_with_relations()
+        return with_relations(Project.objects.all())
 
 
 class FavoriteProjectsView(
@@ -50,9 +39,7 @@ class FavoriteProjectsView(
     context_object_name = 'projects'
 
     def get_queryset(self):
-        return projects_with_relations().filter(
-            interested_users=self.request.user
-        )
+        return with_relations(self.request.user.favorites.all())
 
 
 class ProjectDetailView(FavoritesPrefetchMixin, DetailView):
@@ -60,21 +47,7 @@ class ProjectDetailView(FavoritesPrefetchMixin, DetailView):
     context_object_name = 'project'
 
     def get_queryset(self):
-        return projects_with_relations()
-
-
-class ProjectFormMixin(LoginRequiredMixin):
-    form_class = ProjectForm
-    template_name = 'projects/create-project.html'
-    is_edit = False
-
-    def get_context_data(self, **kwargs):
-        context = super().get_context_data(**kwargs)
-        context['is_edit'] = self.is_edit
-        return context
-
-    def get_success_url(self):
-        return reverse('projects:detail', args=(self.object.pk,))
+        return with_relations(Project.objects.all())
 
 
 class ProjectCreateView(ProjectFormMixin, CreateView):
@@ -91,13 +64,15 @@ class ProjectUpdateView(ProjectFormMixin, UpdateView):
 
     def get_queryset(self):
         # Чужой проект отдаёт 404: не раскрываем, что он вообще есть.
-        return Project.objects.filter(owner=self.request.user)
+        return self.request.user.owned_projects.all()
 
 
 @require_POST
 @json_login_required
 def toggle_favorite(request, pk):
-    project = get_object_or_404(Project, pk=pk)
+    project = Project.objects.filter(pk=pk).first()
+    if project is None:
+        return project_not_found()
     favorites = request.user.favorites
     favorited = not favorites.filter(pk=project.pk).exists()
     if favorited:
@@ -110,9 +85,11 @@ def toggle_favorite(request, pk):
 @require_POST
 @json_login_required
 def complete_project(request, pk):
-    project = get_object_or_404(
-        Project, pk=pk, owner=request.user, status=Project.Status.OPEN
-    )
+    project = request.user.owned_projects.filter(
+        pk=pk, status=Project.Status.OPEN
+    ).first()
+    if project is None:
+        return project_not_found()
     project.status = Project.Status.CLOSED
     project.save(update_fields=('status',))
     return JsonResponse(
@@ -123,7 +100,9 @@ def complete_project(request, pk):
 @require_POST
 @json_login_required
 def toggle_participate(request, pk):
-    project = get_object_or_404(Project, pk=pk)
+    project = Project.objects.filter(pk=pk).first()
+    if project is None:
+        return project_not_found()
     if project.owner_id == request.user.pk:
         return JsonResponse(
             {'status': 'error', 'detail': 'Автор не может покинуть проект'},
